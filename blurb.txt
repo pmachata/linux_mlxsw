@@ -1,0 +1,69 @@
+net: Report requester's port ID in MDB notifications
+
+The tl;dr of this patchset is pretty much the subject. For the full
+exposition, let me lift the following three paragraphs from the previous
+similar patchset, which dealt with FDB:
+
+  Every netlink message carries a port ID in the nlmsg_pid header field.
+  The port ID identifies a netlink socket. In a request it is the port ID
+  of the socket that sent it. When a change that results from a request is
+  announced to the multicast listeners, the kernel puts the port ID of the
+  requester in nlmsg_pid of the notification. For changes that the kernel
+  initiates by itself, nlmsg_pid is zero.
+  
+  This is used by applications that both configure the kernel and listen to
+  notifications from it, such as quagga. By comparing nlmsg_pid to the port
+  ID of their own socket, they can tell their own changes apart from those
+  made by someone else, and ignore the former. Routes and nexthops report
+  the port ID already, commit 7b8f7a402d4c ("neighbour: fix nlmsg_pid in
+  notifications") fixed this for IP neighbours, and commit 7c05ce42a238
+  ("Merge branch 'net-report-requester-s-port-id-in-fdb-notifications'")
+  followed recently with fixes for FDB notifications.
+  
+  For MDB entries, the notifications (RTM_NEWMDB and RTM_DELMDB with the
+  AF_BRIDGE family) always carry zero, whoever caused them, so applications
+  that manage MDB cannot do this sort of filtering. Hence this patchset.
+
+Some MDB messages keep being sent with zero for port ID. They are
+specifically notifications that are a side effect of a configuration change
+rather than a direct MDB request, such as removing a port, deleting a VLAN
+or toggling VLAN snooping. Technically there is a socket PID attached to
+that change, but since the change itself does not relate to MDB directly,
+zero keeps getting sent. Another interesting situation is the deferred
+notification produced for offload failures, where I also ended up opting
+for sending zero. The reasoning for this is explained in patch #6. And
+finally, notifications triggered by timers (expiry) and by IGMP/MLD
+snooping also keep zero. In that case, there really is no traceable
+socket to refer back to.
+
+The patchset goes through the following steps:
+
+- Patches #1 and #2 add a portid argument to ndo_mdb_add, ndo_mdb_del and
+  ndo_mdb_del_bulk. The bridge and VXLAN drivers store it in the config
+  structures and flush descriptors that they build from the request. The
+  rtnetlink core passes zero for now, so nothing changes yet.
+
+- Patches #3 to #5 pass the port ID through the bridge code. Patch #3 adds it
+  to br_multicast_host_leave(). Patch #4 passes it along the deletion cascade,
+  i.e. the removal of (S,G) port groups as a consequence of removing a source
+  or a (*,G) port group. Patch #5 does the same for the addition cascade, i.e.
+  the (S,G) port groups installed on behalf of EXCLUDE ports.
+
+  Patch #6 makes the bridge use the port ID as nlmsg_pid of the notifications.
+
+- Patches #7 and #8 do the same for VXLAN: first pass the port ID through the
+  deletion cascade, then use it in the notifications.
+
+- Patch #9 makes rtnl_mdb_add() and rtnl_mdb_del() pass the port ID of the
+  requester to the NDOs, which enables the feature.
+
+- Patches #10 and #11 add a YNL spec for rt-mdb, first the RTM_NEWMDB and
+  RTM_DELMDB requests, then the notifications. The RTM_GETMDB dump is not
+  covered, because it cannot currently be expressed in a spec. The reasons
+  are given in the commit message of patch #10.
+
+- Patch #12 adds an RtnlMdbFamily wrapper for the selftests.
+
+- Patches #13 and #14 add a selftest that checks the port ID in the
+  notifications from the bridge and from VXLAN, respectively.
+

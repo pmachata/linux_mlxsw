@@ -1,0 +1,25 @@
+  Pre-existing, reported under patches 2, 5, 6, 7, 8 and 11 (the same issue appears under several of them):
+
+  - VXLAN bulk delete ignores an address parse error (patch 2 and 11).
+    Real, confirmed. vxlan_mdb_flush_desc_init() at vxlan_mdb.c:1399
+    ignores the return of vxlan_nla_get_addr(). With CONFIG_IPV6=n, a
+    16-byte destination then leaves the address family at zero and
+    disables destination filtering. That can delete more remotes than
+    requested. It's niche and needs CAP_NET_ADMIN, but a one-line fix,
+    probably a separate patch.
+
+  - STAR_EXCL is set after the creation notification (patch 6, 11).
+    Real, confirmed. __fwd_add_star_excl() and
+    br_multicast_sg_add_exclude_ports() set the flag only after
+    __br_multicast_add_group() has already sent the notification. The
+    notification of an auto-created (S,G) lacks the flag that a dump
+    shows. It's unrelated to the port ID.
+
+  - Not verified, out of scope:
+
+    - Bridge multicast-to-unicast uses the wrong listener MAC, and its
+      forwarding branch ignores blocked sources (patch 5).
+
+    - IGMPv3 and MLDv2 parsers skip no auxiliary data (patch 6).
+
+    - A failed VXLAN replacement doesn't roll back existing source remotes (patches 7 and 8).

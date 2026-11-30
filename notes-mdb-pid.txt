@@ -1,0 +1,42 @@
+- Regarding using type:binary as payload for MDBA_MDB_ENTRY_INFO. The
+  problem is that MDB is using an attribute nest whose payload is a
+  structure followed by a sequence of attributes.
+
+  The same then holds for MDBA_MDB_ENTRY_INFO and MDBA_ROUTER (which is a
+  plain opaque binary rather than a nest of ports).
+
+  TC does something similar with the "options" attribute, but in that case,
+  we have a sibling attribute "kind", which the "options" attribute then
+  uses as a key in a sub-message dispatch. But we have no selector in MDB
+  messages, the same format is always used, but we have no way of
+  expressing that.
+
+  VETH and netkit "peer-info" is in the same situation. The former is not
+  in the yaml spec at all, the latter then uses an opaque type:binary (see
+  linkinfo-netkit-attrs in rt-link.yaml).
+
+- getmdb's do is not included, only dump is. The reason is that the set of
+  attributes differs for the send part, where attribute 1 is MDBA_GET_ENTRY
+  and nests struct br_mdb_entry and afterwards attributes; and response
+  part, where attribute 1 is MDBA_MDB, and nests MDBA_MDB_ENTRY nests
+  MDBA_MDB_ENTRY_INFO nests struct br_mdb_entry + attributes. So the binary
+  structure of "attribute 1" differs, and we would need two different
+  attribute sets to express this, which the specs currently do not support.
+
+- Several introduced enums have an empty "enum-name:". The reason is that
+  the corresponding constants (MDB_FLAGS_*) are #defines and there is no
+  overarching enum to cover them. With an empty name, the user type is
+  expressed as int, which is what is necessary here.
+
+- newmdb and delmdb do not respond, but send a notification. That is
+  modeled using the newmdb-ntf and delmdb-ntf operations. getmdb does
+  respond, confusingly with getmdb-typed message again, not newmdb as is
+  customary elsewhere.
+
+- Notifications that are a side effect of a configuration change rather
+  than a direct MDB request, such as removing a port, deleting a VLAN,
+  toggling VLAN snooping or stopping the bridge, still carry port ID 0.
+  What applications need, and what this series provides, is the direct "I
+  asked for X" and "X happened" correspondence. If people care about these
+  indirect correspondences as well, that can be addressed in follow-up
+  patches.
